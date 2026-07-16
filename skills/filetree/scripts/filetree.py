@@ -21,7 +21,7 @@ from filetree_config import (
     tracked_paths,
 )
 
-from filetree_state import load_state, save_state, State
+from filetree_state import load_state, save_state, State, delete_state
 
 # Section-grouped markdown format. A `## dir/` heading names a directory; the file
 # lines beneath it carry `- `name`: summary`. Root-level files live under `## (root)/`.
@@ -769,9 +769,83 @@ turns "search the repo" into "look it up". Auto-maintained; don't hand-edit.
     return {'path': str(local_path), 'status': 'created'}
 
 
+def cmd_self_only_uninstall() -> dict:
+    """Uninstall self-only mode: reverse configuration + clean up.
+    
+    No-op if not in self-only mode. Otherwise:
+    - Remove exclude lines from .git/info/exclude
+    - Delete created .local.md files (from state)
+    - Strip markers from managed files
+    - Set self_only: false in config
+    - Delete state file
+    """
+    require_git()
+    config = load_config()
+    
+    if not config.self_only:
+        return {'configured': False, 'self_only': False}
+    
+    # Load state to know what to clean up
+    state = load_state()
+    
+    # Remove exclude lines from .git/info/exclude
+    exclude_file = Path('.git/info/exclude')
+    if exclude_file.exists() and state.exclude_lines:
+        existing_lines = set(exclude_file.read_text(encoding='utf-8').strip().split('\n'))
+        remaining = [line for line in existing_lines if line not in state.exclude_lines]
+        remaining = [line for line in remaining if line.strip()]  # Remove empty lines
+        
+        if remaining:
+            exclude_file.write_text('\n'.join(remaining) + '\n', encoding='utf-8')
+        else:
+            exclude_file.unlink()
+    
+    # Delete created files
+    for path in state.created_files:
+        p = Path(path)
+        if p.exists():
+            p.unlink()
+    
+    # Strip marker sections from managed outputs
+    for path in state.managed_outputs.keys():
+        p = Path(path)
+        if p.exists():
+            content = p.read_text(encoding='utf-8')
+            if '<!-- filetree:start -->' in content:
+                start_idx = content.find('<!-- filetree:start -->')
+                end_idx = content.find('<!-- filetree:end -->') + len('<!-- filetree:end -->')
+                content = content[:start_idx].rstrip() + '\n' + content[end_idx:].lstrip()
+                p.write_text(content, encoding='utf-8')
+    
+    # Set self_only: false in config
+    config.self_only = False
+    config_path = Path('.filetree.json')
+    if config_path.exists():
+        config_data = {
+            'manifest_path': config.manifest_path,
+            'exclude': config.exclude,
+            'include': config.include,
+            'language': config.language,
+            'commit_guard': config.commit_guard,
+            'self_only': False,
+        }
+        config_path.write_text(json.dumps(config_data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    
+    # Delete state file
+    delete_state()
+    
+    return {
+        'self_only': False,
+        'configured': False,
+        'removed_excludes': len(state.exclude_lines),
+        'deleted_files': len(state.created_files),
+        'stripped_markers': len(state.managed_outputs),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', choices=['todo', 'lint', 'apply', 'wire-target', 'self-only-enable'])
+    parser.add_argument('command', choices=['todo', 'lint', 'apply', 'wire-target', 'self-only-enable', 'self-only-uninstall'])
     parser.add_argument(
         'inputs', nargs='*',
         help='apply: one or more decision JSON files (shell glob ok); omit or pass `-` to read stdin',
@@ -822,6 +896,13 @@ def main():
         if args.inputs:
             parser.error('self-only-enable takes no file arguments')
         result = cmd_self_only_enable()
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return
+
+    elif args.command == 'self-only-uninstall':
+        if args.inputs:
+            parser.error('self-only-uninstall takes no file arguments')
+        result = cmd_self_only_uninstall()
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return
 

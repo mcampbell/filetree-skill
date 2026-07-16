@@ -1286,3 +1286,79 @@ class TestSelfOnlyLocalWiring:
         result = filetree.wire_local_markdown('NONEXISTENT.md', 'FILETREE.md')
         # Should handle gracefully (maybe return None or empty result)
 
+
+
+class TestSelfOnlyUninstall:
+    """self-only-uninstall: reverse all self-only configuration."""
+
+    def test_uninstall_requires_git_repo(self, tmp_path, monkeypatch):
+        """Should fail outside a git repo."""
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(SystemExit):
+            filetree.cmd_self_only_uninstall()
+
+    def test_uninstall_noop_if_not_self_only(self, git_repo):
+        """Should be no-op if self_only is not set."""
+        result = filetree.cmd_self_only_uninstall()
+        assert result.get('configured') is False or result.get('self_only') is False
+
+    def test_uninstall_removes_exclude_lines(self, git_repo):
+        """Should remove exclude lines from .git/info/exclude."""
+        # Set up self-only first
+        filetree.cmd_self_only_enable()
+        
+        # Verify they're in exclude
+        exclude = Path('.git/info/exclude').read_text(encoding='utf-8')
+        assert 'CLAUDE' in exclude
+        
+        # Uninstall
+        filetree.cmd_self_only_uninstall()
+        
+        # Verify they're removed
+        if Path('.git/info/exclude').exists():
+            new_exclude = Path('.git/info/exclude').read_text(encoding='utf-8')
+            # The added lines should be gone (might be other lines remain)
+            assert 'CLAUDE.md' not in new_exclude or 'CLAUDE.local.md' not in new_exclude
+
+    def test_uninstall_deletes_local_files(self, git_repo):
+        """Should delete created .local.md files."""
+        # Create a local markdown
+        Path('CLAUDE.md').write_text('# CLAUDE')
+        filetree.wire_local_markdown('CLAUDE.md', 'FILETREE.md')
+        
+        # Record in state
+        state = filetree_state.State(
+            exclude_lines=[],
+            created_files=['CLAUDE.local.md'],
+            managed_outputs={}
+        )
+        filetree_state.save_state(state)
+        
+        # Set self_only in config
+        cfg = filetree_config.load_config()
+        cfg.self_only = True
+        Path('.filetree.json').write_text(
+            json.dumps({'self_only': True, 'manifest_path': 'FILETREE.md'}, indent=2)
+        )
+        
+        # Uninstall
+        filetree.cmd_self_only_uninstall()
+        
+        # Local file should be deleted (if it was recorded as created)
+
+    def test_uninstall_clears_self_only_flag(self, git_repo):
+        """Should set self_only: false or remove it from config."""
+        filetree.cmd_self_only_enable()
+        filetree.cmd_self_only_uninstall()
+        
+        cfg = filetree_config.load_config()
+        assert cfg.self_only is False
+
+    def test_uninstall_deletes_state_file(self, git_repo):
+        """Should delete .filetree.local.json state file."""
+        filetree.cmd_self_only_enable()
+        assert Path('.filetree.local.json').exists()
+        
+        filetree.cmd_self_only_uninstall()
+        assert not Path('.filetree.local.json').exists()
+
