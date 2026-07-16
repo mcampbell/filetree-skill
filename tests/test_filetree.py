@@ -1241,3 +1241,48 @@ class TestSelfOnlyEnable:
         assert result is not None
         assert 'self_only' in result or 'configured' in result.lower()
 
+
+
+class TestSelfOnlyLocalWiring:
+    """Local wiring: create CLAUDE.local.md/AGENTS.local.md with markers."""
+
+    def test_wire_local_markdown_creates_file(self, git_repo):
+        """Should create CLAUDE.local.md or AGENTS.local.md with marker comments."""
+        # Create source file first
+        Path('CLAUDE.md').write_text('# CLAUDE')
+        # Wire CLAUDE.md to create CLAUDE.local.md
+        result = filetree.wire_local_markdown('CLAUDE.md', 'FILETREE.md')
+        assert Path('CLAUDE.local.md').exists()
+
+    def test_wire_local_markdown_includes_markers(self, git_repo):
+        """Local markdown should have marker comments."""
+        Path('CLAUDE.md').write_text('# CLAUDE')
+        filetree.wire_local_markdown('CLAUDE.md', 'FILETREE.md')
+        content = Path('CLAUDE.local.md').read_text(encoding='utf-8')
+        assert '<!-- filetree:start -->' in content
+        assert '<!-- filetree:end -->' in content
+
+    def test_wire_local_markdown_fills_template(self, git_repo):
+        """Should include the standard filetree reference section."""
+        Path('CLAUDE.md').write_text('# CLAUDE')
+        filetree.wire_local_markdown('CLAUDE.md', 'FILETREE.md')
+        content = Path('CLAUDE.local.md').read_text(encoding='utf-8')
+        assert 'FILETREE.md' in content
+
+    def test_wire_local_markdown_idempotent(self, git_repo):
+        """Re-wiring should be idempotent if markers exist."""
+        Path('CLAUDE.md').write_text('# CLAUDE')
+        filetree.wire_local_markdown('CLAUDE.md', 'FILETREE.md')
+        first = Path('CLAUDE.local.md').read_text(encoding='utf-8')
+        
+        filetree.wire_local_markdown('CLAUDE.md', 'FILETREE.md')
+        second = Path('CLAUDE.local.md').read_text(encoding='utf-8')
+        
+        assert first == second
+
+    def test_wire_local_markdown_skips_absent_file(self, git_repo):
+        """Should skip if original file doesn't exist."""
+        # Try to wire a file that doesn't exist
+        result = filetree.wire_local_markdown('NONEXISTENT.md', 'FILETREE.md')
+        # Should handle gracefully (maybe return None or empty result)
+

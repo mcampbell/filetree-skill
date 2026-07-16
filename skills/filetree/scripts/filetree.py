@@ -710,6 +710,65 @@ def cmd_self_only_enable() -> dict:
     }
 
 
+def wire_local_markdown(source_path: str, manifest_path: str) -> dict | None:
+    """Create .local.md variant with filetree marker comments.
+    
+    Creates CLAUDE.local.md from CLAUDE.md (or AGENTS.local.md from AGENTS.md),
+    with marker comments for deterministic filling.
+    """
+    src = Path(source_path)
+    if not src.exists():
+        return None
+    
+    # Derive local path: CLAUDE.md -> CLAUDE.local.md
+    local_path = src.with_stem(src.stem + '.local')
+    
+    # Template for the marker section
+    marker_section = f"""<!-- filetree:start -->
+## {manifest_path}
+
+`{manifest_path}` indexes every file with a one-line role summary, grouped by
+directory. Read it to find code by purpose before `ls`/`grep`/`find` — it
+turns "search the repo" into "look it up". Auto-maintained; don't hand-edit.
+
+```
+## (root)/
+
+- `file.py`: example file role
+
+## src/
+
+- `module.py`: example module role
+```
+<!-- filetree:end -->"""
+
+    # Check if already wired
+    if local_path.exists():
+        existing = local_path.read_text(encoding='utf-8')
+        if '<!-- filetree:start -->' in existing and '<!-- filetree:end -->' in existing:
+            # Already wired, return existing
+            return {'path': str(local_path), 'status': 'already_wired'}
+    
+    # Create the local file with markers
+    if local_path.exists():
+        content_str = local_path.read_text(encoding='utf-8')
+        # Check if markers already exist; if so, update between them
+        if '<!-- filetree:start -->' in content_str:
+            # Replace content between markers
+            start_idx = content_str.find('<!-- filetree:start -->')
+            end_idx = content_str.find('<!-- filetree:end -->') + len('<!-- filetree:end -->')
+            content_str = content_str[:start_idx] + marker_section + '\n' + content_str[end_idx:]
+        else:
+            # Append marker section
+            content_str += '\n\n' + marker_section
+    else:
+        # Create new file with just the marker section
+        content_str = marker_section
+    
+    local_path.write_text(content_str + '\n', encoding='utf-8')
+    return {'path': str(local_path), 'status': 'created'}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('command', choices=['todo', 'lint', 'apply', 'wire-target', 'self-only-enable'])
