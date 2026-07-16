@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from typing import Optional
 from pathlib import Path
 
 from filetree_config import (
@@ -661,6 +662,11 @@ def cmd_self_only_enable() -> dict:
     # Append to .git/info/exclude
     git_info_dir = Path('.git/info')
     git_info_dir.mkdir(exist_ok=True)
+    # Security: Validate git_info_dir is not a symlink attack
+    git_path = Path(".git").resolve()
+    info_resolved = git_info_dir.resolve()
+    if not info_resolved.is_relative_to(git_path):
+        raise ValueError(".git/info is outside .git (symlink attack?)")
     exclude_file = git_info_dir / 'exclude'
     
     exclude_lines = []
@@ -710,12 +716,20 @@ def cmd_self_only_enable() -> dict:
     }
 
 
-def wire_local_markdown(source_path: str, manifest_path: str) -> dict | None:
+def wire_local_markdown(source_path: str, manifest_path: str) -> Optional[dict]:
     """Create .local.md variant with filetree marker comments.
     
     Creates CLAUDE.local.md from CLAUDE.md (or AGENTS.local.md from AGENTS.md),
     with marker comments for deterministic filling.
     """
+    # Security: Validate manifest_path doesn't escape repo root
+    manifest_p = Path(manifest_path)
+    if manifest_p.is_absolute():
+        raise ValueError("manifest_path must be relative")
+    resolved = (Path.cwd() / manifest_p).resolve()
+    if not resolved.is_relative_to(Path.cwd().resolve()):
+        raise ValueError(f"manifest_path escapes repository root: {manifest_path}")
+
     src = Path(source_path)
     if not src.exists():
         return None
@@ -804,12 +818,18 @@ def cmd_self_only_uninstall() -> dict:
     for path in state.created_files:
         p = Path(path)
         if p.exists():
+            # Security: Skip symlinks to prevent arbitrary deletion
+            if p.is_symlink():
+                continue
             p.unlink()
     
     # Strip marker sections from managed outputs
     for path in state.managed_outputs.keys():
         p = Path(path)
         if p.exists():
+            # Security: Skip symlinks to prevent arbitrary modification
+            if p.is_symlink():
+                continue
             content = p.read_text(encoding='utf-8')
             if '<!-- filetree:start -->' in content:
                 start_idx = content.find('<!-- filetree:start -->')

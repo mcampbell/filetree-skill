@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import sys
 from dataclasses import dataclass, field
+from typing import Optional
 from pathlib import Path
 
 STATE_PATH = Path('.filetree.local.json')
@@ -52,6 +53,12 @@ def load_state() -> State:
         if not isinstance(raw['managed_outputs'], dict):
             sys.exit(f"Error: {STATE_PATH} `managed_outputs` must be an object")
         state.managed_outputs = {str(k): str(v) for k, v in raw['managed_outputs'].items()}
+    
+    # Security: Validate all paths are within repo
+    for path in state.created_files:
+        resolved = Path(path).resolve()
+        if not resolved.is_relative_to(Path.cwd().resolve()):
+            raise ValueError(f'Invalid path in state: {path}')
     
     return state
 
