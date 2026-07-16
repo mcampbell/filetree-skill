@@ -63,9 +63,10 @@ class Config:
     # `git commit` while FILETREE.md is stale (drift detected by `lint`). Off by
     # default so installing the plugin never silently gates anyone's commits.
     commit_guard: bool = False
+    self_only: bool = False
 
 
-_CONFIG_KEYS = {'manifest_path', 'exclude', 'include', 'language', 'commit_guard'}
+_CONFIG_KEYS = {'manifest_path', 'exclude', 'include', 'language', 'commit_guard', 'self_only'}
 
 
 def load_config() -> Config:
@@ -99,6 +100,8 @@ def load_config() -> Config:
         cfg.language = _validate_language(raw['language'])
     if 'commit_guard' in raw:
         cfg.commit_guard = _validate_bool(raw['commit_guard'], 'commit_guard')
+    if 'self_only' in raw:
+        cfg.self_only = _validate_bool(raw['self_only'], 'self_only')
     return cfg
 
 
@@ -212,3 +215,34 @@ def filter_indexable(paths: list[str], config: Config) -> list[str]:
             continue
         out.append(p)
     return out
+
+
+def tracked_paths() -> list[str]:
+    """Git-tracked files, deduplicated and sorted.
+    
+    Used to check if a path is already under version control (safety check
+    for self-only mode installation). Filters out gitlinks (submodules) which
+    can't be hashed.
+    """
+    
+    # -z: NUL-delimited records, no quoting ambiguity.
+    # core.quotePath=false: belt-and-braces, matches list_current_files.
+    # encoding='utf-8': pin decoding so C/POSIX locale doesn't crash on multi-byte paths.
+    tracked = subprocess.check_output(
+        ['git', '-c', 'core.quotePath=false', 'ls-files', '-z'],
+        encoding='utf-8',
+    ).split('\0')
+    
+    # Filter out gitlinks (mode 160000) which can't be hashed.
+    stage = subprocess.check_output(
+        ['git', '-c', 'core.quotePath=false', 'ls-files', '--stage', '-z'],
+        encoding='utf-8',
+    ).split('\0')
+    gitlinks = {
+        rec.split('\t', 1)[1]
+        for rec in stage
+        if rec.startswith('160000 ') and '\t' in rec
+    }
+    
+    return sorted([p for p in tracked if p and p not in gitlinks])
+

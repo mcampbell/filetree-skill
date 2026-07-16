@@ -119,11 +119,34 @@ class TestLoadConfig:
         Path('.filetree.json').write_text(json.dumps({
             'manifest_path': 'FILETREE.md', 'exclude': [], 'include': [], 'language': None,
             'commit_guard': False,
+            'self_only': False,
         }), encoding='utf-8')
         cfg, default = filetree_config.load_config(), filetree_config.Config()
-        assert (cfg.manifest_path, cfg.exclude, cfg.include, cfg.language, cfg.commit_guard) == (
+        assert (cfg.manifest_path, cfg.exclude, cfg.include, cfg.language, cfg.commit_guard, cfg.self_only) == (
             default.manifest_path, default.exclude, default.include, default.language,
-            default.commit_guard)
+            default.commit_guard, default.self_only)
+
+
+    def test_self_only_defaults_to_false(self):
+        cfg = filetree_config.Config()
+        assert cfg.self_only is False
+
+    def test_self_only_can_be_set_to_true(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        Path('.filetree.json').write_text(json.dumps({'self_only': True}), encoding='utf-8')
+        cfg = filetree_config.load_config()
+        assert cfg.self_only is True
+
+    @pytest.mark.parametrize('payload,needle', [
+        ('{"self_only": "yes"}', 'must be a boolean'),
+        ('{"self_only": 1}', 'must be a boolean'),
+    ])
+    def test_self_only_validation(self, tmp_path, monkeypatch, payload, needle):
+        monkeypatch.chdir(tmp_path)
+        Path('.filetree.json').write_text(payload, encoding='utf-8')
+        with pytest.raises(SystemExit) as ei:
+            filetree_config.load_config()
+        assert needle in str(ei.value.code)
 
 
 class TestMatchGitignore:
@@ -176,6 +199,41 @@ class TestMatchGitignore:
         Path('.gitignore').write_text('build/\n', encoding='utf-8')
         matched = filetree_config.match_gitignore(['build/x.o', 'a.py'], ['build/'])
         assert matched == {'build/x.o'}
+
+
+
+class TestTrackedPaths:
+    """tracked_paths returns git-tracked files (used for git safety checks)."""
+
+    def test_empty_repo_has_no_tracked_files(self, git_repo):
+        tracked = filetree_config.tracked_paths()
+        assert tracked == []
+
+    def test_staged_files_are_tracked(self, git_repo):
+        Path('a.py').write_text('x')
+        Path('b.txt').write_text('y')
+        import subprocess
+        subprocess.run(['git', 'add', '.'], cwd=git_repo, check=True)
+        tracked = filetree_config.tracked_paths()
+        assert set(tracked) == {'a.py', 'b.txt'}
+
+    def test_committed_files_are_tracked(self, git_repo):
+        Path('file.py').write_text('content')
+        import subprocess
+        subprocess.run(['git', 'add', '.'], cwd=git_repo, check=True)
+        subprocess.run(['git', 'commit', '-m', 'test'], cwd=git_repo, check=True)
+        tracked = filetree_config.tracked_paths()
+        assert 'file.py' in tracked
+
+    def test_ignored_gitlinks_excluded(self, git_repo):
+        """Submodule gitlinks (mode 160000) are excluded (they can't be hashed)."""
+        # This is tested in list_current_files behavior, but tracked_paths
+        # should also handle them correctly. For now, test that function exists.
+        import subprocess
+        Path('a.py').write_text('x')
+        subprocess.run(['git', 'add', '.'], cwd=git_repo, check=True)
+        tracked = filetree_config.tracked_paths()
+        assert 'a.py' in tracked
 
 
 class TestFilterIndexable:

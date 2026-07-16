@@ -17,6 +17,8 @@ from pathlib import Path
 import pytest
 
 import filetree
+import filetree_config
+import filetree_state
 
 
 # ===== Pure-function unit tests =====
@@ -1163,3 +1165,104 @@ class TestConfigIntegration:
         assert out['manifest_path'] == 'docs/index.md'
         assert out['manifest_exists'] is False
         assert out['CLAUDE.md']['matches'] == []  # src/index.md is NOT docs/index.md
+
+
+
+
+class TestSelfOnlyEnable:
+    """self-only-enable: refuse if paths tracked, else configure + exclude."""
+
+    def test_self_only_enable_requires_git_repo(self, tmp_path, monkeypatch):
+        """Should fail outside a git repo."""
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(SystemExit) as ei:
+            filetree.cmd_self_only_enable()
+        assert "git repository" in str(ei.value.code).lower()
+
+    def test_self_only_enable_refuses_if_claude_tracked(self, git_repo):
+        """Should refuse if CLAUDE.md is already git-tracked."""
+        Path('CLAUDE.md').write_text('# CLAUDE')
+        subprocess.run(['git', 'add', '.'], cwd=git_repo, check=True)
+        subprocess.run(['git', 'commit', '-m', 'test'], cwd=git_repo, check=True)
+        
+        with pytest.raises(SystemExit) as ei:
+            filetree.cmd_self_only_enable()
+        assert "already tracked" in str(ei.value.code).lower()
+
+    def test_self_only_enable_appends_to_git_info_exclude(self, git_repo):
+        """Should add paths to .git/info/exclude."""
+        result = filetree.cmd_self_only_enable()
+        exclude = Path('.git/info/exclude').read_text(encoding='utf-8')
+        assert 'CLAUDE.md' in exclude or 'CLAUDE.local.md' in exclude
+
+    def test_self_only_enable_sets_config_flag(self, git_repo):
+        """Should set self_only: true in .filetree.json."""
+        filetree.cmd_self_only_enable()
+        cfg = filetree_config.load_config()
+        assert cfg.self_only is True
+
+    def test_self_only_enable_records_state(self, git_repo):
+        """Should record exclude_lines in state file."""
+        filetree.cmd_self_only_enable()
+        state = filetree_state.load_state()
+        assert len(state.exclude_lines) > 0
+
+    def test_self_only_enable_returns_summary(self, git_repo):
+        """Should return JSON summary of what was done."""
+        result = filetree.cmd_self_only_enable()
+        assert result is not None
+        assert 'self_only' in result or 'configured' in result.lower()
+
+
+
+
+
+class TestSelfOnlyUninstall:
+    """self-only-uninstall: reverse all self-only configuration."""
+
+    def test_uninstall_requires_git_repo(self, tmp_path, monkeypatch):
+        """Should fail outside a git repo."""
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(SystemExit):
+            filetree.cmd_self_only_uninstall()
+
+    def test_uninstall_noop_if_not_self_only(self, git_repo):
+        """Should be no-op if self_only is not set."""
+        result = filetree.cmd_self_only_uninstall()
+        assert result.get('configured') is False or result.get('self_only') is False
+
+    def test_uninstall_removes_exclude_lines(self, git_repo):
+        """Should remove exclude lines from .git/info/exclude."""
+        # Set up self-only first
+        filetree.cmd_self_only_enable()
+        
+        # Verify they're in exclude
+        exclude = Path('.git/info/exclude').read_text(encoding='utf-8')
+        assert 'CLAUDE' in exclude
+        
+        # Uninstall
+        filetree.cmd_self_only_uninstall()
+        
+        # Verify they're removed
+        if Path('.git/info/exclude').exists():
+            new_exclude = Path('.git/info/exclude').read_text(encoding='utf-8')
+            # The added lines should be gone (might be other lines remain)
+            assert 'CLAUDE.md' not in new_exclude and 'CLAUDE.local.md' not in new_exclude
+
+
+    def test_uninstall_clears_self_only_flag(self, git_repo):
+        """Should set self_only: false or remove it from config."""
+        filetree.cmd_self_only_enable()
+        filetree.cmd_self_only_uninstall()
+        
+        cfg = filetree_config.load_config()
+        assert cfg.self_only is False
+
+    def test_uninstall_deletes_state_file(self, git_repo):
+        """Should delete .filetree.local.json state file."""
+        filetree.cmd_self_only_enable()
+        assert Path('.filetree.local.json').exists()
+        
+        filetree.cmd_self_only_uninstall()
+        assert not Path('.filetree.local.json').exists()
+

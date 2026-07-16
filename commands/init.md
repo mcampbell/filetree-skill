@@ -22,7 +22,8 @@ The manifest path is configurable via `.filetree.json`. The script is the only c
         "exclude": [],
         "include": [],
         "language": null,
-        "commit_guard": true
+        "commit_guard": true,
+        "self_only": false
       }
       ```
 
@@ -31,6 +32,17 @@ The manifest path is configurable via `.filetree.json`. The script is the only c
       python3 "${CLAUDE_PLUGIN_ROOT}/skills/filetree/scripts/filetree.py" wire-target
       ```
       If `manifest_exists` is `true`, ask the user to confirm overwrite (they likely meant `/filetree:update`); on decline, stop — do not enter step 2. Skip the prompt when `false`.
+
+**Self-only mode check.** Before proceeding: check if `self_only: true` in the config loaded in 1.b. If so, **SKIP this entire step 2** (no wiring). Instead, set a marker comment for Slice 3 local wiring:
+   ```python
+   # Python snippet to read config and check:
+   import json
+   from pathlib import Path
+   cfg = json.loads(Path('.filetree.json').read_text()) if Path('.filetree.json').exists() else {}
+   if cfg.get('self_only'):
+       print("Self-only mode: wiring skipped, local variants will be created in Slice 3")
+       # Skip to step 3 directly
+   ```
 
 2. **Wire `CLAUDE.md` / `AGENTS.md`.** Do this **before** `todo` so the manifest captures the post-wire hash; otherwise the first `/filetree:lint` flags the wired file as drifted. Reuse the `wire-target` output from step 1 (these files are often symlinks → editing the link path fails, so always edit `real_path`). Then per file:
 

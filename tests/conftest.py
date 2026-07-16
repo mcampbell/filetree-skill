@@ -23,6 +23,10 @@ filetree = importlib.util.module_from_spec(spec)
 sys.modules['filetree'] = filetree
 spec.loader.exec_module(filetree)
 
+# Also load filetree_config and filetree_state (siblings of filetree.py)
+import filetree_config
+import filetree_state
+
 
 @pytest.fixture
 def git_repo(tmp_path, monkeypatch):
