@@ -224,7 +224,6 @@ def tracked_paths() -> list[str]:
     for self-only mode installation). Filters out gitlinks (submodules) which
     can't be hashed.
     """
-    import subprocess
     
     # -z: NUL-delimited records, no quoting ambiguity.
     # core.quotePath=false: belt-and-braces, matches list_current_files.

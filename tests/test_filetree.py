@@ -1167,34 +1167,6 @@ class TestConfigIntegration:
         assert out['CLAUDE.md']['matches'] == []  # src/index.md is NOT docs/index.md
 
 
-class TestSelfOnlyEnable:
-    """self-only-enable subcommand: refuse if paths already tracked, else configure."""
-
-    def test_self_only_enable_refuses_when_paths_tracked(self, git_repo):
-        """Should fail if any target path is already git-tracked."""
-        Path('CLAUDE.md').write_text('# CLAUDE')
-        import subprocess
-        subprocess.run(['git', 'add', '.'], cwd=git_repo, check=True)
-        subprocess.run(['git', 'commit', '-m', 'test'], cwd=git_repo, check=True)
-        
-        # Try to enable self-only when CLAUDE.md is tracked
-        result = filetree.main.__wrapped__(['self-only-enable'])  # type: ignore
-        # Should sys.exit with error message about tracked files
-
-    def test_self_only_enable_appends_to_git_info_exclude(self, git_repo):
-        """Should add paths to .git/info/exclude."""
-        Path('.git/info').mkdir(exist_ok=True)
-        # Run self-only-enable (will add default CLAUDE.md, AGENTS.md, FILETREE.md to exclude)
-        # This is a placeholder; full implementation in Slice 2
-
-    def test_self_only_enable_sets_config_flag(self, git_repo):
-        """Should set self_only: true in .filetree.json."""
-        # Placeholder
-
-    def test_self_only_enable_records_in_state(self, git_repo):
-        """Should record what was added to state file for uninstall."""
-        # Placeholder
-
 
 
 class TestSelfOnlyEnable:
@@ -1243,49 +1215,6 @@ class TestSelfOnlyEnable:
 
 
 
-class TestSelfOnlyLocalWiring:
-    """Local wiring: create CLAUDE.local.md/AGENTS.local.md with markers."""
-
-    def test_wire_local_markdown_creates_file(self, git_repo):
-        """Should create CLAUDE.local.md or AGENTS.local.md with marker comments."""
-        # Create source file first
-        Path('CLAUDE.md').write_text('# CLAUDE')
-        # Wire CLAUDE.md to create CLAUDE.local.md
-        result = filetree.wire_local_markdown('CLAUDE.md', 'FILETREE.md')
-        assert Path('CLAUDE.local.md').exists()
-
-    def test_wire_local_markdown_includes_markers(self, git_repo):
-        """Local markdown should have marker comments."""
-        Path('CLAUDE.md').write_text('# CLAUDE')
-        filetree.wire_local_markdown('CLAUDE.md', 'FILETREE.md')
-        content = Path('CLAUDE.local.md').read_text(encoding='utf-8')
-        assert '<!-- filetree:start -->' in content
-        assert '<!-- filetree:end -->' in content
-
-    def test_wire_local_markdown_fills_template(self, git_repo):
-        """Should include the standard filetree reference section."""
-        Path('CLAUDE.md').write_text('# CLAUDE')
-        filetree.wire_local_markdown('CLAUDE.md', 'FILETREE.md')
-        content = Path('CLAUDE.local.md').read_text(encoding='utf-8')
-        assert 'FILETREE.md' in content
-
-    def test_wire_local_markdown_idempotent(self, git_repo):
-        """Re-wiring should be idempotent if markers exist."""
-        Path('CLAUDE.md').write_text('# CLAUDE')
-        filetree.wire_local_markdown('CLAUDE.md', 'FILETREE.md')
-        first = Path('CLAUDE.local.md').read_text(encoding='utf-8')
-        
-        filetree.wire_local_markdown('CLAUDE.md', 'FILETREE.md')
-        second = Path('CLAUDE.local.md').read_text(encoding='utf-8')
-        
-        assert first == second
-
-    def test_wire_local_markdown_skips_absent_file(self, git_repo):
-        """Should skip if original file doesn't exist."""
-        # Try to wire a file that doesn't exist
-        result = filetree.wire_local_markdown('NONEXISTENT.md', 'FILETREE.md')
-        # Should handle gracefully (maybe return None or empty result)
-
 
 
 class TestSelfOnlyUninstall:
@@ -1318,33 +1247,8 @@ class TestSelfOnlyUninstall:
         if Path('.git/info/exclude').exists():
             new_exclude = Path('.git/info/exclude').read_text(encoding='utf-8')
             # The added lines should be gone (might be other lines remain)
-            assert 'CLAUDE.md' not in new_exclude or 'CLAUDE.local.md' not in new_exclude
+            assert 'CLAUDE.md' not in new_exclude and 'CLAUDE.local.md' not in new_exclude
 
-    def test_uninstall_deletes_local_files(self, git_repo):
-        """Should delete created .local.md files."""
-        # Create a local markdown
-        Path('CLAUDE.md').write_text('# CLAUDE')
-        filetree.wire_local_markdown('CLAUDE.md', 'FILETREE.md')
-        
-        # Record in state
-        state = filetree_state.State(
-            exclude_lines=[],
-            created_files=['CLAUDE.local.md'],
-            managed_outputs={}
-        )
-        filetree_state.save_state(state)
-        
-        # Set self_only in config
-        cfg = filetree_config.load_config()
-        cfg.self_only = True
-        Path('.filetree.json').write_text(
-            json.dumps({'self_only': True, 'manifest_path': 'FILETREE.md'}, indent=2)
-        )
-        
-        # Uninstall
-        filetree.cmd_self_only_uninstall()
-        
-        # Local file should be deleted (if it was recorded as created)
 
     def test_uninstall_clears_self_only_flag(self, git_repo):
         """Should set self_only: false or remove it from config."""

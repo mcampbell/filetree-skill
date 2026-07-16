@@ -666,7 +666,7 @@ def cmd_self_only_enable() -> dict:
     git_path = Path(".git").resolve()
     info_resolved = git_info_dir.resolve()
     if not info_resolved.is_relative_to(git_path):
-        raise ValueError(".git/info is outside .git (symlink attack?)")
+        raise ValueError(".git/info is outside .git — potential symlink attack")
     exclude_file = git_info_dir / 'exclude'
     
     exclude_lines = []
@@ -691,21 +691,18 @@ def cmd_self_only_enable() -> dict:
                 f.write('\n')
             f.write('\n'.join(to_add))
     
-    # Set self_only in config
-    config.self_only = True
+    # Set self_only in config (preserve unknown keys)
     config_path = Path('.filetree.json')
-    config_data = {
-        'manifest_path': config.manifest_path,
-        'exclude': config.exclude,
-        'include': config.include,
-        'language': config.language,
-        'commit_guard': config.commit_guard,
-        'self_only': True,
-    }
+    if config_path.exists():
+        config_data = json.loads(config_path.read_text(encoding='utf-8'))
+    else:
+        config_data = {}
+    # Update only self_only flag
+    config_data['self_only'] = True
     config_path.write_text(json.dumps(config_data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     
     # Record in state
-    state = State(exclude_lines=to_add, created_files=[], managed_outputs={})
+    state = State(exclude_lines=to_add)
     save_state(state)
     
     return {
@@ -716,80 +713,12 @@ def cmd_self_only_enable() -> dict:
     }
 
 
-def wire_local_markdown(source_path: str, manifest_path: str) -> Optional[dict]:
-    """Create .local.md variant with filetree marker comments.
-    
-    Creates CLAUDE.local.md from CLAUDE.md (or AGENTS.local.md from AGENTS.md),
-    with marker comments for deterministic filling.
-    """
-    # Security: Validate manifest_path doesn't escape repo root
-    manifest_p = Path(manifest_path)
-    if manifest_p.is_absolute():
-        raise ValueError("manifest_path must be relative")
-    resolved = (Path.cwd() / manifest_p).resolve()
-    if not resolved.is_relative_to(Path.cwd().resolve()):
-        raise ValueError(f"manifest_path escapes repository root: {manifest_path}")
-
-    src = Path(source_path)
-    if not src.exists():
-        return None
-    
-    # Derive local path: CLAUDE.md -> CLAUDE.local.md
-    local_path = src.with_stem(src.stem + '.local')
-    
-    # Template for the marker section
-    marker_section = f"""<!-- filetree:start -->
-## {manifest_path}
-
-`{manifest_path}` indexes every file with a one-line role summary, grouped by
-directory. Read it to find code by purpose before `ls`/`grep`/`find` — it
-turns "search the repo" into "look it up". Auto-maintained; don't hand-edit.
-
-```
-## (root)/
-
-- `file.py`: example file role
-
-## src/
-
-- `module.py`: example module role
-```
-<!-- filetree:end -->"""
-
-    # Check if already wired
-    if local_path.exists():
-        existing = local_path.read_text(encoding='utf-8')
-        if '<!-- filetree:start -->' in existing and '<!-- filetree:end -->' in existing:
-            # Already wired, return existing
-            return {'path': str(local_path), 'status': 'already_wired'}
-    
-    # Create the local file with markers
-    if local_path.exists():
-        content_str = local_path.read_text(encoding='utf-8')
-        # Check if markers already exist; if so, update between them
-        if '<!-- filetree:start -->' in content_str:
-            # Replace content between markers
-            start_idx = content_str.find('<!-- filetree:start -->')
-            end_idx = content_str.find('<!-- filetree:end -->') + len('<!-- filetree:end -->')
-            content_str = content_str[:start_idx] + marker_section + '\n' + content_str[end_idx:]
-        else:
-            # Append marker section
-            content_str += '\n\n' + marker_section
-    else:
-        # Create new file with just the marker section
-        content_str = marker_section
-    
-    local_path.write_text(content_str + '\n', encoding='utf-8')
-    return {'path': str(local_path), 'status': 'created'}
-
 
 def cmd_self_only_uninstall() -> dict:
     """Uninstall self-only mode: reverse configuration + clean up.
     
     No-op if not in self-only mode. Otherwise:
     - Remove exclude lines from .git/info/exclude
-    - Delete created .local.md files (from state)
-    - Strip markers from managed files
     - Set self_only: false in config
     - Delete state file
     """
@@ -799,56 +728,26 @@ def cmd_self_only_uninstall() -> dict:
     if not config.self_only:
         return {'configured': False, 'self_only': False}
     
-    # Load state to know what to clean up
+    # Load state to know what exclude lines to remove
     state = load_state()
     
     # Remove exclude lines from .git/info/exclude
     exclude_file = Path('.git/info/exclude')
     if exclude_file.exists() and state.exclude_lines:
-        existing_lines = set(exclude_file.read_text(encoding='utf-8').strip().split('\n'))
-        remaining = [line for line in existing_lines if line not in state.exclude_lines]
-        remaining = [line for line in remaining if line.strip()]  # Remove empty lines
-        
-        if remaining:
-            exclude_file.write_text('\n'.join(remaining) + '\n', encoding='utf-8')
-        else:
-            exclude_file.unlink()
+        # Read lines preserving order, blanks, comments
+        existing_lines = exclude_file.read_text(encoding='utf-8').split('\n')
+        # Remove only exact lines in state (preserve everything else)
+        lines_to_remove = set(state.exclude_lines)
+        remaining = [line for line in existing_lines if line not in lines_to_remove]
+        # Write back, preserving structure
+        exclude_file.write_text('\n'.join(remaining), encoding='utf-8')
     
-    # Delete created files
-    for path in state.created_files:
-        p = Path(path)
-        if p.exists():
-            # Security: Skip symlinks to prevent arbitrary deletion
-            if p.is_symlink():
-                continue
-            p.unlink()
-    
-    # Strip marker sections from managed outputs
-    for path in state.managed_outputs.keys():
-        p = Path(path)
-        if p.exists():
-            # Security: Skip symlinks to prevent arbitrary modification
-            if p.is_symlink():
-                continue
-            content = p.read_text(encoding='utf-8')
-            if '<!-- filetree:start -->' in content:
-                start_idx = content.find('<!-- filetree:start -->')
-                end_idx = content.find('<!-- filetree:end -->') + len('<!-- filetree:end -->')
-                content = content[:start_idx].rstrip() + '\n' + content[end_idx:].lstrip()
-                p.write_text(content, encoding='utf-8')
-    
-    # Set self_only: false in config
-    config.self_only = False
+    # Set self_only: false in config (preserve unknown keys)
     config_path = Path('.filetree.json')
     if config_path.exists():
-        config_data = {
-            'manifest_path': config.manifest_path,
-            'exclude': config.exclude,
-            'include': config.include,
-            'language': config.language,
-            'commit_guard': config.commit_guard,
-            'self_only': False,
-        }
+        config_data = json.loads(config_path.read_text(encoding='utf-8'))
+        # Update only self_only flag
+        config_data['self_only'] = False
         config_path.write_text(json.dumps(config_data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     
     # Delete state file
@@ -858,8 +757,6 @@ def cmd_self_only_uninstall() -> dict:
         'self_only': False,
         'configured': False,
         'removed_excludes': len(state.exclude_lines),
-        'deleted_files': len(state.created_files),
-        'stripped_markers': len(state.managed_outputs),
     }
 
 
