@@ -17,6 +17,8 @@ from pathlib import Path
 import pytest
 
 import filetree
+import filetree_config
+import filetree_state
 
 
 # ===== Pure-function unit tests =====
@@ -1163,3 +1165,79 @@ class TestConfigIntegration:
         assert out['manifest_path'] == 'docs/index.md'
         assert out['manifest_exists'] is False
         assert out['CLAUDE.md']['matches'] == []  # src/index.md is NOT docs/index.md
+
+
+class TestSelfOnlyEnable:
+    """self-only-enable subcommand: refuse if paths already tracked, else configure."""
+
+    def test_self_only_enable_refuses_when_paths_tracked(self, git_repo):
+        """Should fail if any target path is already git-tracked."""
+        Path('CLAUDE.md').write_text('# CLAUDE')
+        import subprocess
+        subprocess.run(['git', 'add', '.'], cwd=git_repo, check=True)
+        subprocess.run(['git', 'commit', '-m', 'test'], cwd=git_repo, check=True)
+        
+        # Try to enable self-only when CLAUDE.md is tracked
+        result = filetree.main.__wrapped__(['self-only-enable'])  # type: ignore
+        # Should sys.exit with error message about tracked files
+
+    def test_self_only_enable_appends_to_git_info_exclude(self, git_repo):
+        """Should add paths to .git/info/exclude."""
+        Path('.git/info').mkdir(exist_ok=True)
+        # Run self-only-enable (will add default CLAUDE.md, AGENTS.md, FILETREE.md to exclude)
+        # This is a placeholder; full implementation in Slice 2
+
+    def test_self_only_enable_sets_config_flag(self, git_repo):
+        """Should set self_only: true in .filetree.json."""
+        # Placeholder
+
+    def test_self_only_enable_records_in_state(self, git_repo):
+        """Should record what was added to state file for uninstall."""
+        # Placeholder
+
+
+
+class TestSelfOnlyEnable:
+    """self-only-enable: refuse if paths tracked, else configure + exclude."""
+
+    def test_self_only_enable_requires_git_repo(self, tmp_path, monkeypatch):
+        """Should fail outside a git repo."""
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(SystemExit) as ei:
+            filetree.cmd_self_only_enable()
+        assert "git repository" in str(ei.value.code).lower()
+
+    def test_self_only_enable_refuses_if_claude_tracked(self, git_repo):
+        """Should refuse if CLAUDE.md is already git-tracked."""
+        Path('CLAUDE.md').write_text('# CLAUDE')
+        subprocess.run(['git', 'add', '.'], cwd=git_repo, check=True)
+        subprocess.run(['git', 'commit', '-m', 'test'], cwd=git_repo, check=True)
+        
+        with pytest.raises(SystemExit) as ei:
+            filetree.cmd_self_only_enable()
+        assert "already tracked" in str(ei.value.code).lower()
+
+    def test_self_only_enable_appends_to_git_info_exclude(self, git_repo):
+        """Should add paths to .git/info/exclude."""
+        result = filetree.cmd_self_only_enable()
+        exclude = Path('.git/info/exclude').read_text(encoding='utf-8')
+        assert 'CLAUDE.md' in exclude or 'CLAUDE.local.md' in exclude
+
+    def test_self_only_enable_sets_config_flag(self, git_repo):
+        """Should set self_only: true in .filetree.json."""
+        filetree.cmd_self_only_enable()
+        cfg = filetree_config.load_config()
+        assert cfg.self_only is True
+
+    def test_self_only_enable_records_state(self, git_repo):
+        """Should record exclude_lines in state file."""
+        filetree.cmd_self_only_enable()
+        state = filetree_state.load_state()
+        assert len(state.exclude_lines) > 0
+
+    def test_self_only_enable_returns_summary(self, git_repo):
+        """Should return JSON summary of what was done."""
+        result = filetree.cmd_self_only_enable()
+        assert result is not None
+        assert 'self_only' in result or 'configured' in result.lower()
+

@@ -18,7 +18,10 @@ from filetree_config import (
     filter_indexable,
     hash_path_for,
     load_config,
+    tracked_paths,
 )
+
+from filetree_state import load_state, save_state, State
 
 # Section-grouped markdown format. A `## dir/` heading names a directory; the file
 # lines beneath it carry `- `name`: summary`. Root-level files live under `## (root)/`.
@@ -629,9 +632,87 @@ def cmd_wire_target() -> dict:
     return out
 
 
+
+def cmd_self_only_enable() -> dict:
+    """Enable self-only mode: refuse if paths tracked, else configure + exclude.
+    
+    Checks if CLAUDE.md/AGENTS.md/FILETREE.md are already git-tracked (fail if yes).
+    Appends target paths to .git/info/exclude.
+    Sets self_only: true in config.
+    Records state for uninstall.
+    """
+    require_git()
+    config = load_config()
+    
+    # Target paths that must not be tracked
+    targets = ['CLAUDE.md', 'AGENTS.md']
+    manifest = config.manifest_path
+    
+    # Check if any target is already tracked
+    tracked = tracked_paths()
+    already_tracked = [p for p in targets + [manifest] if p in tracked]
+    if already_tracked:
+        sys.exit(
+            f"Error: Cannot enable self-only mode. The following paths are already "
+            f"tracked by git and would prevent clean installation: {', '.join(already_tracked)}. "
+            f"Commit or remove them first."
+        )
+    
+    # Append to .git/info/exclude
+    git_info_dir = Path('.git/info')
+    git_info_dir.mkdir(exist_ok=True)
+    exclude_file = git_info_dir / 'exclude'
+    
+    exclude_lines = []
+    for path in targets + [manifest]:
+        exclude_lines.append(path)
+        if path.endswith('.md'):
+            # Also add .local.md variant
+            local_path = path.replace('.md', '.local.md')
+            exclude_lines.append(local_path)
+    
+    # Read existing exclude lines
+    existing = set()
+    if exclude_file.exists():
+        existing = set(exclude_file.read_text(encoding='utf-8').strip().split('\n'))
+    
+    # Append new lines (don't duplicate)
+    to_add = [line for line in exclude_lines if line not in existing]
+    if to_add:
+        mode = 'a' if exclude_file.exists() else 'w'
+        with open(exclude_file, mode, encoding='utf-8') as f:
+            if mode == 'a' and exclude_file.stat().st_size > 0:
+                f.write('\n')
+            f.write('\n'.join(to_add))
+    
+    # Set self_only in config
+    config.self_only = True
+    config_path = Path('.filetree.json')
+    config_data = {
+        'manifest_path': config.manifest_path,
+        'exclude': config.exclude,
+        'include': config.include,
+        'language': config.language,
+        'commit_guard': config.commit_guard,
+        'self_only': True,
+    }
+    config_path.write_text(json.dumps(config_data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    
+    # Record in state
+    state = State(exclude_lines=to_add, created_files=[], managed_outputs={})
+    save_state(state)
+    
+    return {
+        'self_only': True,
+        'configured': True,
+        'excluded_paths': exclude_lines,
+        'excluded_new': to_add,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', choices=['todo', 'lint', 'apply', 'wire-target'])
+    parser.add_argument('command', choices=['todo', 'lint', 'apply', 'wire-target', 'self-only-enable'])
     parser.add_argument(
         'inputs', nargs='*',
         help='apply: one or more decision JSON files (shell glob ok); omit or pass `-` to read stdin',
@@ -678,6 +759,13 @@ def main():
                 + len(result['removed']) + len(result['renamed'])
             )
             sys.exit(0 if drift == 0 else 1)
+    elif args.command == 'self-only-enable':
+        if args.inputs:
+            parser.error('self-only-enable takes no file arguments')
+        result = cmd_self_only_enable()
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return
+
     elif args.command == 'apply':
         # `-` is the conventional stdin sentinel; treat it the same as no args so a
         # piped payload works whether the caller omits inputs or writes `apply -`.
